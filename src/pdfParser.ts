@@ -1,9 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 
-// pdf-parse v2.x exports { PDFParse } class
-const { PDFParse } = require('pdf-parse');
-
 export interface ChoiceItem {
   prefNo: number;
   institute: string;
@@ -71,32 +68,38 @@ const KNOWN_BRANCHES = [
   'Dyestuff Technology'
 ];
 
-class CustomPDFParse extends PDFParse {
-  async getPageText(page: any, options: any, total: any) {
-    const originalGetTextContent = page.getTextContent;
-    page.getTextContent = async function(opt: any) {
-      const textContent = await originalGetTextContent.call(page, opt);
-      const items = textContent.items || [];
-      
-      // Sort items: primarily by Y coordinate (descending, top to bottom),
-      // and secondarily by X coordinate (ascending, left to right).
-      textContent.items = [...items].sort((a: any, b: any) => {
-        const yA = a.transform[5];
-        const yB = b.transform[5];
-        const xA = a.transform[4];
-        const xB = b.transform[4];
+function createCustomPdfParse(dataBuffer: Buffer) {
+  const { PDFParse } = require('pdf-parse');
+
+  class CustomPDFParse extends PDFParse {
+    async getPageText(page: any, options: any, total: any) {
+      const originalGetTextContent = page.getTextContent;
+      page.getTextContent = async function(opt: any) {
+        const textContent = await originalGetTextContent.call(page, opt);
+        const items = textContent.items || [];
         
-        if (Math.abs(yA - yB) < 3) {
-          return xA - xB;
-        }
-        return yB - yA;
-      });
+        // Sort items: primarily by Y coordinate (descending, top to bottom),
+        // and secondarily by X coordinate (ascending, left to right).
+        textContent.items = [...items].sort((a: any, b: any) => {
+          const yA = a.transform[5];
+          const yB = b.transform[5];
+          const xA = a.transform[4];
+          const xB = b.transform[4];
+          
+          if (Math.abs(yA - yB) < 3) {
+            return xA - xB;
+          }
+          return yB - yA;
+        });
+        
+        return textContent;
+      };
       
-      return textContent;
-    };
-    
-    return super.getPageText(page, options, total);
+      return super.getPageText(page, options, total);
+    }
   }
+
+  return new CustomPDFParse({ data: dataBuffer });
 }
 
 /**
@@ -104,7 +107,7 @@ class CustomPDFParse extends PDFParse {
  */
 export async function parseStudentPdf(filePath: string): Promise<StudentPreferenceData> {
   const dataBuffer = fs.readFileSync(filePath);
-  const pdfInstance = new CustomPDFParse({ data: dataBuffer });
+  const pdfInstance = createCustomPdfParse(dataBuffer);
   
   // First load document and get page items to extract table data
   const doc = await pdfInstance.load();

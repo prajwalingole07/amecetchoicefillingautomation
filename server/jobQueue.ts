@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { parseStudentPdf, ChoiceItem } from '../src/pdfParser';
-import { runStudentAutomation, CAPRound } from '../src/automationEngine';
+import type { CAPRound } from '../src/automationEngine';
 
 export type StudentStatus = 'Pending' | 'Queued' | 'Running' | 'Completed' | 'Completed (Partial)' | 'Failed';
 
@@ -252,6 +252,7 @@ class StudentJobManager {
     this.saveStorage();
     this.addLog(`▶ Started Playwright automation worker for ${student.name}`, 'info', student.id, student.name);
     try {
+      const { runStudentAutomation } = await import('../src/automationEngine');
       const result = await runStudentAutomation(
         {
           studentId: student.id,
