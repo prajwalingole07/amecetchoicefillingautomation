@@ -68,7 +68,179 @@ const KNOWN_BRANCHES = [
   'Dyestuff Technology'
 ];
 
+function ensurePdfGlobals() {
+  const g = globalThis as any;
+  if (typeof g.DOMMatrix === 'undefined') {
+    class PolyfillDOMMatrix {
+      a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
+      is2D = true;
+
+      constructor(init?: number[] | string | PolyfillDOMMatrix) {
+        if (Array.isArray(init)) {
+          if (init.length === 6) {
+            [this.a, this.b, this.c, this.d, this.e, this.f] = init;
+          } else if (init.length >= 16) {
+            this.a = init[0]; this.b = init[1];
+            this.c = init[4]; this.d = init[5];
+            this.e = init[12]; this.f = init[13];
+          }
+        } else if (typeof init === 'string') {
+          const m = init.match(/matrix\(([^)]+)\)/i);
+          if (m) {
+            const nums = m[1].split(',').map(s => parseFloat(s.trim()));
+            if (nums.length === 6 && nums.every(n => !Number.isNaN(n))) {
+              [this.a, this.b, this.c, this.d, this.e, this.f] = nums;
+            }
+          }
+        } else if (init && typeof init === 'object') {
+          this.a = init.a ?? 1; this.b = init.b ?? 0;
+          this.c = init.c ?? 0; this.d = init.d ?? 1;
+          this.e = init.e ?? 0; this.f = init.f ?? 0;
+        }
+      }
+
+      get m11() { return this.a; } set m11(v: number) { this.a = v; }
+      get m12() { return this.b; } set m12(v: number) { this.b = v; }
+      get m21() { return this.c; } set m21(v: number) { this.c = v; }
+      get m22() { return this.d; } set m22(v: number) { this.d = v; }
+      get m41() { return this.e; } set m41(v: number) { this.e = v; }
+      get m42() { return this.f; } set m42(v: number) { this.f = v; }
+      get isIdentity() {
+        return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0;
+      }
+
+      multiply(other?: any) {
+        const o = other instanceof PolyfillDOMMatrix ? other : new PolyfillDOMMatrix(other);
+        return new PolyfillDOMMatrix([
+          this.a * o.a + this.c * o.b,
+          this.b * o.a + this.d * o.b,
+          this.a * o.c + this.c * o.d,
+          this.b * o.c + this.d * o.d,
+          this.a * o.e + this.c * o.f + this.e,
+          this.b * o.e + this.d * o.f + this.f
+        ]);
+      }
+
+      multiplySelf(other?: any) {
+        const res = this.multiply(other);
+        this.a = res.a; this.b = res.b; this.c = res.c; this.d = res.d; this.e = res.e; this.f = res.f;
+        return this;
+      }
+
+      preMultiplySelf(other?: any) {
+        const o = other instanceof PolyfillDOMMatrix ? other : new PolyfillDOMMatrix(other);
+        const res = o.multiply(this);
+        this.a = res.a; this.b = res.b; this.c = res.c; this.d = res.d; this.e = res.e; this.f = res.f;
+        return this;
+      }
+
+      translate(tx = 0, ty = 0) {
+        return this.multiply([1, 0, 0, 1, tx, ty]);
+      }
+
+      translateSelf(tx = 0, ty = 0) {
+        return this.multiplySelf([1, 0, 0, 1, tx, ty]);
+      }
+
+      scale(sx = 1, sy = sx) {
+        return this.multiply([sx, 0, 0, sy, 0, 0]);
+      }
+
+      scaleSelf(sx = 1, sy = sx) {
+        return this.multiplySelf([sx, 0, 0, sy, 0, 0]);
+      }
+
+      rotate(angle = 0) {
+        const rad = (angle * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        return this.multiply([cos, sin, -sin, cos, 0, 0]);
+      }
+
+      rotateSelf(angle = 0) {
+        const rad = (angle * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        return this.multiplySelf([cos, sin, -sin, cos, 0, 0]);
+      }
+
+      inverse() {
+        const det = this.a * this.d - this.b * this.c;
+        if (!det) return new PolyfillDOMMatrix([NaN, NaN, NaN, NaN, NaN, NaN]);
+        return new PolyfillDOMMatrix([
+          this.d / det,
+          -this.b / det,
+          -this.c / det,
+          this.a / det,
+          (this.c * this.f - this.d * this.e) / det,
+          (this.b * this.e - this.a * this.f) / det
+        ]);
+      }
+
+      invertSelf() {
+        const inv = this.inverse();
+        this.a = inv.a; this.b = inv.b; this.c = inv.c; this.d = inv.d; this.e = inv.e; this.f = inv.f;
+        return this;
+      }
+
+      transformPoint(pt: { x?: number; y?: number; z?: number; w?: number } = {}) {
+        const x = pt.x ?? 0;
+        const y = pt.y ?? 0;
+        return {
+          x: this.a * x + this.c * y + this.e,
+          y: this.b * x + this.d * y + this.f,
+          z: pt.z ?? 0,
+          w: pt.w ?? 1
+        };
+      }
+
+      toFloat32Array() {
+        return new Float32Array([this.a, this.b, 0, 0, this.c, this.d, 0, 0, 0, 0, 1, 0, this.e, this.f, 0, 1]);
+      }
+
+      toFloat64Array() {
+        return new Float64Array([this.a, this.b, 0, 0, this.c, this.d, 0, 0, 0, 0, 1, 0, this.e, this.f, 0, 1]);
+      }
+
+      static fromMatrix(other?: any) { return new PolyfillDOMMatrix(other); }
+      static fromFloat32Array(arr: Float32Array) { return new PolyfillDOMMatrix(Array.from(arr)); }
+      static fromFloat64Array(arr: Float64Array) { return new PolyfillDOMMatrix(Array.from(arr)); }
+    }
+    g.DOMMatrix = PolyfillDOMMatrix;
+  }
+  if (typeof g.ImageData === 'undefined') {
+    g.ImageData = class ImageData {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      constructor(data: Uint8ClampedArray | number, width: number, height?: number) {
+        if (typeof data === 'number') {
+          this.width = data;
+          this.height = width;
+          this.data = new Uint8ClampedArray(data * width * 4);
+        } else {
+          this.data = data;
+          this.width = width;
+          this.height = height ?? (data.length / (width * 4));
+        }
+      }
+    };
+  }
+  if (typeof g.Path2D === 'undefined') {
+    g.Path2D = class Path2D {
+      addPath() {}
+      closePath() {}
+      moveTo() {}
+      lineTo() {}
+      bezierCurveTo() {}
+      quadraticCurveTo() {}
+      rect() {}
+    };
+  }
+}
+
 function createCustomPdfParse(dataBuffer: Buffer) {
+  ensurePdfGlobals();
   const { PDFParse } = require('pdf-parse');
 
   class CustomPDFParse extends PDFParse {
